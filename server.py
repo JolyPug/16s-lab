@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from rtu import RTU, open_port, ports
-from lab import Lab, MAP, register_csv
+from lab import Lab
+from regmap import MAX_BYTES, load_map, register_csv
 
 
 def reply(lab, pdu):
@@ -21,9 +22,9 @@ def reply(lab, pdu):
     start, count = struct.unpack(">HH", pdu[1:])
     if not 1 <= count <= 125:
         return bytes([fc | 128, 3])
-    if start + count > len(MAP):
-        return bytes([fc | 128, 2])
     words = lab.snapshot((start, count))
+    if words is None:
+        return bytes([fc | 128, 2])
     return struct.pack(f">BB{count}H", fc, 2 * count, *words)
 
 
@@ -90,29 +91,46 @@ class Dashboard(BaseHTTPRequestHandler):
         elif self.path == "/report.csv":
             self.send(self.server.lab.report(), "text/csv")
         elif self.path == "/map.csv":
-            self.send(register_csv(), "text/csv")
+            self.send(register_csv(self.server.lab.mapping), "text/csv")
+        elif self.path == "/map":
+            lab = self.server.lab
+            with lab.lock:
+                result = dict(revision=lab.revision, profile=lab.mapping.profile(),
+                              signals=lab.mapping.metadata[:len(lab.mapping.addresses)])
+            self.send(json.dumps(result))
+        elif self.path == "/editor":
+            self.send(self.server.editor, "text/html")
         else:
             self.send_error(404)
 
     def do_POST(self):
         if not self.valid_host():
             return
-        if (self.path != "/control" or self.headers.get_content_type() != "application/json"
+        if (self.path not in ("/control", "/map") or self.headers.get_content_type() != "application/json"
                 or self.headers.get("Origin") != "http://" + self.headers["Host"]):
             self.send_error(403)
             return
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= size <= 512:
+            if not 1 <= size <= (MAX_BYTES + 128 if self.path == "/map" else 512):
                 raise ValueError()
             params = json.loads(self.rfile.read(size))
+            if self.path == "/map":
+                if type(params) is not dict or type(params.get("profile")) is not dict:
+                    raise ValueError("Нужен JSON с картой.")
+                self.server.lab.apply_map(params["profile"], params.get("revision"))
+                self.send('{"ok":true}')
+                return
             with self.server.lab.lock:
                 if self.server.rtu and self.server.rtu.stats["error"]:
                     self.send('{"ok":false}', status=503)
                     return
                 self.server.lab.command(**params)
-        except (ValueError, TypeError):
-            self.send('{"ok":false}', status=400)
+        except RuntimeError as exc:
+            self.send(json.dumps(dict(error=str(exc))), status=409)
+            return
+        except (ValueError, TypeError) as exc:
+            self.send(json.dumps(dict(error=str(exc) or "Некорректный запрос.")), status=400)
             return
         self.send('{"ok":true}')
 
@@ -130,6 +148,7 @@ def main():
     parser.add_argument("--baud", type=int, default=9600)
     parser.add_argument("--parity", type=str.upper, choices=("N", "E", "O"), default="N")
     parser.add_argument("--stopbits", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--map", metavar="FILE", help="Load a register map JSON at startup")
     args = parser.parse_args()
     if args.list_ports:
         ports()
@@ -138,7 +157,7 @@ def main():
         parser.error("--baud must be between 300 and 1000000")
     with ExitStack() as stack:
         web = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.web), Dashboard))
-        web.lab = Lab()
+        web.lab = Lab(mapping=load_map(args.map) if args.map else None)
         web.rtu = None
         web.config = dict(unit=args.unit)
         if args.rtu is not None:
@@ -156,6 +175,7 @@ def main():
             threading.Thread(target=tcp.serve_forever, daemon=True).start()
             stack.callback(tcp.shutdown)
         web.page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+        web.editor = Path(__file__).with_name("editor.html").read_text(encoding="utf-8")
         web.hosts = [f"{h}:{web.server_port}" for h in ("127.0.0.1", "localhost")]
         url = "http://" + web.hosts[0]
         print(f"16S Lab  |  {url}  |  Modbus {endpoint}  |  ID {args.unit}", flush=True)

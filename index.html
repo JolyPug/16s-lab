@@ -18,7 +18,7 @@ label{display:block;margin:14px 0 5px}select{width:100%;padding:9px;color:#18284
 @media(max-width:650px){.brand span{display:none}.stats{grid-template-columns:1fr 1fr;gap:16px 0;padding:14px 0}.stats div{padding:0 14px}.stats div:nth-child(3){border:0}article{padding:15px}.plot{gap:2px;height:140px}.cell span{font-size:10px}.detail{gap:7px;font-size:12px}.detail span:last-child{margin:0}.axis{font-size:11px}.actions{grid-template-columns:1fr}.actions #stop{grid-column:auto}.top{margin:18px 0}.row h2{font-size:16px}.tag{font-size:11px}.top code{font-size:12px}}
 #serial{padding:14px 20px;margin-bottom:16px}#counters{margin:6px 0;word-spacing:2px}#advice{overflow-wrap:anywhere}
 </style>
-<header><div><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#426aff"/><path d="M6 20h6l4-11 5 18 4-11h5" fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg>16S Lab <span>Симулятор BMS</span></div><a href="/map.csv" download>Карта регистров ↓</a></div></header>
+<header><div><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#426aff"/><path d="M6 20h6l4-11 5 18 4-11h5" fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg>16S Lab <span>Симулятор BMS</span></div><div class="links"><a id="openMap" href="/editor">Карта регистров</a><a href="/map.csv" download>CSV ↓</a></div></div></header>
 <main>
 <div class="row top"><div><h1>Проверка аварий HMI</h1><p class="hint">16 последовательных ячеек · Синтетические данные</p></div><aside><code id="endpoint"></code><p id="link" class="hint"></p></aside></div>
 <p id="err" role="alert"></p>
@@ -72,6 +72,7 @@ function render(){
  const {state,regs:r,rows,total,age,reads,bind,port,unit}=data
  const active=!!r[7], all=$('kind').value==='all', n=all?48:16
  const stats=data.serial_stats
+ txt('openMap',data.custom?'Своя карта':'Карта регистров')
  $('serial').hidden=!stats
  txt('endpoint',(stats?'Modbus RTU · '+data.device+' · '+data.baud+' '+data.framing:'Modbus TCP · '+bind+':'+port)+' · ID '+unit)
  if(stats){
@@ -100,7 +101,7 @@ function render(){
  for(const id of ['sweep','manual','stop'])$(id).disabled=busy||!!stats?.error
  txt('sweep','Запустить '+n+' шагов · '+(n*Number($('dwell').value))+' с')
  txt('manual','Включить на ячейке '+pad(selected))
- txt('tip',active?(state==='manual'?'Авария активна до остановки.':'Идет проверка · шаг '+r[11]+' из '+total):'Для проверки опрашивай регистры 8–10 (FC03 или FC04).')
+ txt('tip',active?(state==='manual'?'Авария активна до остановки.':'Идет проверка · шаг '+r[11]+' из '+total):'Маски аварий (FC03 / FC04) · '+data.masks.join(', '))
  let yes=0,no=0
  const details=rows.map(o=>{
   const current=o.step===r[11],halt=state==='stopped'&&o.step===rows.length

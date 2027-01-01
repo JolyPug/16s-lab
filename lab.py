@@ -1,34 +1,10 @@
-import csv
-import io
 import math
 import threading
 import time
 
+from regmap import RegisterMap, register_csv, table
+
 KINDS = {"high": 8, "low": 9, "hot": 10}
-MAP = [
-    ("tick", "s", 1), ("pack_voltage", "V", 0.001), ("current", "A", 0.1),
-    ("min_voltage", "V", 0.001), ("max_voltage", "V", 0.001), ("spread", "mV", 1),
-    ("max_temperature", "degC", 0.1), ("active_cell", "index", 1),
-    ("high_mask", "bits", 1), ("low_mask", "bits", 1), ("hot_mask", "bits", 1),
-    ("step", "index", 1), ("run", "id", 1), ("state", "enum", 1),
-    ("min_cell", "index", 1), ("max_cell", "index", 1)
-] + [(f"voltage_{i:02}", "V", 0.001) for i in range(1, 17)] + [
-    (f"temperature_{i:02}", "degC", 0.1) for i in range(1, 17)]
-
-
-def table(header, rows):
-    stream = io.StringIO(newline="")
-    writer = csv.writer(stream)
-    writer.writerow(header)
-    writer.writerows(rows)
-    return stream.getvalue()
-
-
-def register_csv():
-    return table(["address", "name", "type", "unit", "multiplier"],
-                 ((i, name, "int16" if i == 2 else "uint16", unit, scale)
-                  for i, (name, unit, scale) in enumerate(MAP)))
-
 
 def telemetry(t, kind, cell):
     current = round(100 * math.sin(t / 14))
@@ -46,7 +22,9 @@ def telemetry(t, kind, cell):
 
 
 class Lab:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, mapping=None):
+        self.mapping = mapping or RegisterMap()
+        self.revision = 0
         self.lock = threading.RLock()
         self.clock = clock
         self.origin = clock()
@@ -57,6 +35,19 @@ class Lab:
         self.start = self.origin
         self.dwell = 1
         self.state = "idle"
+
+    def apply_map(self, profile, revision):
+        mapping = RegisterMap(profile)
+        with self.lock:
+            self.advance(self.clock())
+            if self.state in ("manual", "sweep"):
+                raise RuntimeError("Останови текущий сценарий перед сменой карты.")
+            if type(revision) is not int or revision != self.revision:
+                raise RuntimeError("Карта уже изменилась. Загрузи действующую карту заново.")
+            self.mapping = mapping
+            self.revision += 1
+            self.reads = 0
+            self.last = None
 
     def command(self, action, kind="high", cell=1, dwell=2):
         with self.lock:
@@ -95,7 +86,7 @@ class Lab:
             kind, cell = self.plan[i]
             self.rows.append(dict(run=self.run, step=i + 1, start=i * self.dwell,
                                   end=None if manual else (i + 1) * self.dwell,
-                                  kind=kind, cell=cell, address=KINDS[kind],
+                                  kind=kind, cell=cell, address=self.mapping.addresses[KINDS[kind]],
                                   mask=1 << (cell - 1), hits=0, first_ms=None))
         if index >= len(self.plan):
             self.state = "done"
@@ -107,6 +98,9 @@ class Lab:
             row = self.rows[-1] if self.state in ("manual", "sweep") else None
             if request:
                 address, count = request
+                slots = self.mapping.resolve(address, count)
+                if slots is None:
+                    return None
                 self.reads += 1
                 self.last = now
                 if row and address <= row["address"] < address + count:
@@ -123,8 +117,11 @@ class Lab:
                     max(temps), cell, *masks, len(self.rows) if row else 0, self.run,
                     code, volts.index(lo) + 1, volts.index(hi) + 1, *volts, *temps]
             if request:
-                return regs[address:address + count]
+                regs.extend(self.mapping.values)
+                return [regs[i] for i in slots]
             return dict(state=self.state, regs=regs, reads=self.reads, total=len(self.plan),
+                        revision=self.revision, masks=self.mapping.addresses[8:11],
+                        custom=self.mapping.custom,
                         age=None if self.last is None else round(now - self.last, 1),
                         rows=[r.copy() for r in self.rows])
 
