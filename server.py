@@ -4,9 +4,11 @@ import socketserver
 import struct
 import threading
 import webbrowser
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from rtu import RTU, open_port, ports
 from lab import Lab, MAP, register_csv
 
 
@@ -81,7 +83,10 @@ class Dashboard(BaseHTTPRequestHandler):
         if self.path == "/":
             self.send(self.server.page, "text/html")
         elif self.path == "/state":
-            self.send(json.dumps(dict(self.server.lab.snapshot(), **self.server.config)))
+            state = dict(self.server.lab.snapshot(), **self.server.config)
+            if self.server.rtu:
+                state["serial_stats"] = self.server.rtu.stats.copy()
+            self.send(json.dumps(state))
         elif self.path == "/report.csv":
             self.send(self.server.lab.report(), "text/csv")
         elif self.path == "/map.csv":
@@ -100,7 +105,12 @@ class Dashboard(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 1 <= size <= 512:
                 raise ValueError()
-            self.server.lab.command(**json.loads(self.rfile.read(size)))
+            params = json.loads(self.rfile.read(size))
+            with self.server.lab.lock:
+                if self.server.rtu and self.server.rtu.stats["error"]:
+                    self.send('{"ok":false}', status=503)
+                    return
+                self.server.lab.command(**params)
         except (ValueError, TypeError):
             self.send('{"ok":false}', status=400)
             return
@@ -108,31 +118,56 @@ class Dashboard(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="16S Lab / synthetic Modbus TCP")
+    parser = argparse.ArgumentParser(description="16S Lab / synthetic Modbus TCP or RTU")
     parser.add_argument("--bind", default="127.0.0.1", help="Modbus IPv4 interface")
     parser.add_argument("--port", type=int, default=1502)
     parser.add_argument("--unit", type=int, default=1, choices=range(1, 248), metavar="1..247")
     parser.add_argument("--web", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--rtu", nargs="?", const="", metavar="PORT",
+                        help="Use serial RTU instead of TCP. Omit PORT to choose interactively.")
+    parser.add_argument("--list-ports", action="store_true")
+    parser.add_argument("--baud", type=int, default=9600)
+    parser.add_argument("--parity", type=str.upper, choices=("N", "E", "O"), default="N")
+    parser.add_argument("--stopbits", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
-    with TCP((args.bind, args.port), Modbus) as tcp, ThreadingHTTPServer(("127.0.0.1", args.web), Dashboard) as web:
-        tcp.lab = web.lab = Lab()
-        tcp.unit = args.unit
+    if args.list_ports:
+        ports()
+        return
+    if not 300 <= args.baud <= 1000000:
+        parser.error("--baud must be between 300 and 1000000")
+    with ExitStack() as stack:
+        web = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.web), Dashboard))
+        web.lab = Lab()
+        web.rtu = None
+        web.config = dict(unit=args.unit)
+        if args.rtu is not None:
+            port = stack.enter_context(open_port(args))
+            web.rtu = stack.enter_context(RTU(port, args.unit, web.lab, reply))
+            mode = f"8{args.parity}{args.stopbits}"
+            web.config.update(device=port.port, baud=args.baud, framing=mode)
+            endpoint = f"RTU {port.port} {args.baud} {mode}"
+        else:
+            tcp = stack.enter_context(TCP((args.bind, args.port), Modbus))
+            tcp.lab = web.lab
+            tcp.unit = args.unit
+            web.config.update(bind=tcp.server_address[0], port=tcp.server_address[1])
+            endpoint = f"TCP {tcp.server_address}"
+            threading.Thread(target=tcp.serve_forever, daemon=True).start()
+            stack.callback(tcp.shutdown)
         web.page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
-        web.config = dict(bind=tcp.server_address[0], port=tcp.server_address[1], unit=args.unit)
         web.hosts = [f"{h}:{web.server_port}" for h in ("127.0.0.1", "localhost")]
         url = "http://" + web.hosts[0]
-        print(f"16S Lab  |  {url}  |  Modbus TCP {tcp.server_address}  |  ID {tcp.unit}", flush=True)
-        threading.Thread(target=tcp.serve_forever, daemon=True).start()
-        try:
-            if not args.no_browser:
-                webbrowser.open(url)
-            web.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            tcp.shutdown()
+        print(f"16S Lab  |  {url}  |  Modbus {endpoint}  |  ID {args.unit}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        web.serve_forever()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError, EOFError) as exc:
+        raise SystemExit(f"Cannot start 16S Lab: {exc}")

@@ -1,6 +1,6 @@
 # 16S Lab
 
-A synthetic 16-cell battery simulator for testing alarm polling over Modbus TCP. Run a complete 48-event sweep and see which alarm registers a client requested while each event was active. The dashboard is in Russian. [English quick start](#english-quick-start).
+A synthetic 16-cell battery simulator for testing alarm polling over Modbus TCP or RTU. Run a complete 48-event sweep and see which alarm registers a client requested while each event was active. The dashboard is in Russian. [English quick start](#english-quick-start).
 
 ## Что проверяет стенд
 
@@ -10,7 +10,7 @@ A synthetic 16-cell battery simulator for testing alarm polling over Modbus TCP.
 
 ## Запуск за минуту
 
-Нужен Python 3.10 или новее. Используется стандартная библиотека. Распакуй архив целиком. В Windows запусти **start.cmd** или выполни в каталоге проекта:
+Нужен Python 3.10 или новее. Для TCP достаточно стандартной библиотеки. Для RTU установи дополнительную зависимость по инструкции ниже. Распакуй архив целиком. В Windows запусти **start.cmd** или выполни в каталоге проекта:
 
 ```powershell
 python server.py
@@ -36,6 +36,30 @@ python server.py --bind 192.168.10.20 --port 1502 --unit 1
 ```
 
 На панели задай тот же IP, порт и ID. Для первого прогона опрашивай блок из трех слов с адреса 8 каждые 250 мс. Управление стендом доступно только с компьютера по адресу 127.0.0.1. Modbus работает без аутентификации. Используй отдельную тестовую сеть и не подключай симулятор к действующим контурам управления.
+
+### Modbus RTU через COM-порт
+
+Установи зависимость в том же окружении Python, в котором запускаешь симулятор. Посмотри доступные порты и укажи параметры своего тестового подключения. Пример для COM2, 9600 бит/с, 8N1 и адреса 5:
+
+```powershell
+py -3 -m pip install -r requirements-rtu.txt
+py -3 server.py --list-ports
+py -3 server.py --rtu COM2 --baud 9600 --parity N --stopbits 1 --unit 5
+```
+
+Команда `py -3 server.py --rtu --unit 5` предложит выбрать порт из списка в терминале. В Linux подставь путь к порту, например `python3 server.py --rtu /dev/ttyUSB0 --unit 5`. По умолчанию используются 9600, 8N1 и ID 1. Доступны четность N/E/O и один или два стоп-бита. Для двухпроводной линии используй адаптер с автоматическим переключением направления и отключенным локальным эхом.
+
+В каждом процессе работает один протокол. В режиме RTU TCP-порт Modbus закрыт, веб-панель остается на 127.0.0.1. При работе через RS-485 стенд отвечает только по запросу. Укажи в HMI те же параметры, включи опрос FC03 с нулевого адреса 8, длина 3 слова. Выбери в симуляторе ячейку 16 и перегрев. Ожидаемые слова — `0x0000 0x0000 0x8000`. Сними аварию и проверь возврат всех трех слов к нулю.
+
+| Что на панели диагностики | Что проверить |
+| --- | --- |
+| Принято 0 | Проверь выбор порта, подключение и активность ведущего устройства. |
+| Растет счетчик другого ID | Сверь ID. Широковещательные запросы с ID 0 игнорируются. |
+| Ошибки CRC или формата | Сверь скорость, четность, стоп-биты, межкадровую паузу и отсутствие эха адаптера. |
+| Есть ответы, но шаг пропущен | Проверь диапазон регистров, период опроса и код функции. В ответах учтены также исключения Modbus. |
+| Порт недоступен | Если драйвер сообщил об обрыве, прогон останавливается. Сохрани CSV, восстанови порт и запусти стенд заново. |
+
+Границы кадров определяются по паузам, видимым драйверу. Буферизация адаптера и задержки ОС могут повлиять на разбор кадров. Само по себе отсутствие запросов не означает отсоединение адаптера. Стенд не определяет состояние физической линии.
 
 ## Карта регистров v1
 
@@ -70,9 +94,11 @@ FC03 и FC04 читают одну карту. Запись отключена. 
 
 ## English quick start
 
-Use Python 3.10+ and run `python server.py`. Open http://127.0.0.1:8765 and run `python demo.py` in another terminal. Choose the last scenario option for all 48 steps, select a one-second interval and click the blue button. Download the report before starting another run. Stop the demo client before connecting your own HMI.
+For TCP, use Python 3.10+ and run `python server.py`. Open http://127.0.0.1:8765 and run `python demo.py` in another terminal. Choose the last scenario option for all 48 steps, select a one-second interval and click the blue button. Download the report before starting another run. Stop the demo client before connecting your own HMI.
 
 Defaults are loopback, TCP port 1502 and unit 1. Read zero-based addresses 8–10 with FC03 or FC04 for high voltage, low voltage and high temperature. Bit 0 maps to cell 1. The dashboard exports an English register map in CSV. Read counts aggregate all clients and only confirm requests reaching the simulator. The synthetic values are for software testing only.
+
+For serial RTU, install `python -m pip install -r requirements-rtu.txt` and run `python server.py --rtu COM2 --unit 5` (9600 8N1). Use `--list-ports` for discovery. The dashboard stays on loopback. TCP and RTU are mutually exclusive so polling counts stay isolated. If the driver reports a disconnect, export the interrupted run before restarting.
 
 ## Tests
 
@@ -80,7 +106,7 @@ Defaults are loopback, TCP port 1502 and unit 1. Read zero-based addresses 8–1
 python -m unittest discover -s tests -v
 ```
 
-The tests use a virtual clock for the full sweep and a real loopback TCP socket for framing. Keep contributions synthetic and independent of hardware profiles, captured traffic and proprietary material.
+The tests use a virtual clock for the full sweep and a real loopback TCP socket for framing. With the optional serial dependency installed, POSIX also tests RTU requests and responses through a pseudoterminal. Keep contributions synthetic and independent of hardware profiles, captured traffic and proprietary material.
 
 ## License
 
