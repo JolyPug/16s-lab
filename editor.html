@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Карта регистров · 16S Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182843;background:#f3f5f8;font:14px/1.45 "Segoe UI",Arial,sans-serif;--line:#dfe4ed;--blue:#254fde;--muted:#60718a}
+header{background:#152441;color:#fff}header>div,main{max-width:1260px;padding:0 4%;margin:auto}header>div,.row,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div,.row{justify-content:space-between}header>div{min-height:68px}header b{font-size:20px;letter-spacing:-.7px}a{font-weight:600;color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}header a{color:white}main{padding-bottom:32px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,32px);letter-spacing:-1px}h2{font-size:17px}p,small{color:var(--muted)}.top{margin:24px 0 18px}.top p{margin-top:4px}
+button,input,select{font:inherit;color:inherit;padding:9px 12px;border:1px solid #ccd4e2;background:white;border-radius:8px;min-width:0}button,select{cursor:pointer}button{font-weight:600}button:hover:enabled{background:#f1f5ff}button:disabled{opacity:.5;cursor:default}input:focus,select:focus{outline:2px solid #93b3ff}input[type=number]{width:105px;font-variant-numeric:tabular-nums}button.primary{color:white;background:var(--blue)}button.primary:hover:enabled{background:#173dc7}
+.layout{display:grid;grid-template-columns: minmax(0,1fr) 294px;gap:18px;align-items:start}article,aside{background:white;border:1px solid var(--line);border-radius:14px;min-width:0}article{overflow:hidden}.tools{gap:8px;padding:16px}.tools>input{flex:1;min-width:130px}aside{padding:18px;display:grid;gap:13px}aside p{font-size:13px}aside .row{gap:6px}aside .row button{flex:1}hr{width:100%;margin:1px 0;border:none;border-top:1px solid var(--line)}
+.scroll{max-height:clamp(360px,calc(100vh - 328px),750px);overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:9px 14px;font-size:13px;border-bottom:1px solid #ebeff5}th{position:sticky;top:0;background:#f3f6fb;color:#596b85;font-weight:600}td input,td select,td button{padding:6px 8px}td input[type=text]{width:145px}td button{color:#ac4313}td code{color:#2149c8;font-size:13px}td small{display:block;font-size:11px}tr:hover{background:#f8faff}tr.invalid{background:#fff1ec}input[aria-invalid=true]{border-color:#d35937}.footer{padding:12px 16px}.footer p{font-size:13px}#msg{padding:11px 12px;background:#e8f7f1;color:#0a7157;border-radius:8px;overflow-wrap:anywhere}#msg.bad{background:#fff1e9;color:#ae3a21}#msg.info{background:#eef3ff;color:#2149c8}
+#empty{text-align:center;padding:30px}
+@media(max-width:940px){.layout{grid-template-columns:1fr}aside{grid-template-columns:1fr 1fr}aside>*{grid-column:span 2}aside button{grid-column:span 1}.scroll{max-height:48vh}}
+@media(max-width:570px){.tools>*{flex:1}aside{display:flex;flex-direction:column}td,th{padding:7px 10px}.top{margin-top:15px}nav button{font-size:13px}.tools button{white-space:nowrap}}
+@media(max-width:670px){
+ .tools input[type=search]{flex:1 0 100%}.tools select{flex:2}
+ table,tbody{display:block}thead{display:none}
+ tbody tr:not([hidden]){display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;padding:10px 12px;border-top:1px solid var(--line);gap:6px}
+ td{display:block;border:0;padding:0;white-space:normal;overflow-wrap:anywhere}
+ td input[type=number],td input[type=text],td select{width:100%}
+ td:nth-child(3),td:nth-child(4){color:var(--muted);font-size:12px}
+ td:last-child:empty{display:none}td:last-child:not(:empty){grid-column:2}
+ td input,td select{font-size:16px}td:nth-child(4) input{color:#182843}
+}
+</style>
+<header><div><b>16S Lab</b><a href="/">← К стенду</a></div></header>
+<main>
+<div class="row top"><div><h1>Карта регистров</h1><p>FC03 / FC04 · Адреса от 0 до 65535 · Одно слово на сигнал</p></div>
+<nav><input type="file" id="file" accept=".json,application/json" hidden><button id="import">Загрузить JSON</button><button id="export">Скачать JSON ↓</button></nav></div>
+<div class="layout">
+<article>
+<div class="tools"><input type="search" id="search" aria-label="Поиск" placeholder="Сигнал или адрес"><select id="group" aria-label="Группа"><option value="all">Все сигналы</option><option value="main">Сборка и статус</option><option value="masks">Аварии</option><option value="volt">Напряжения</option><option value="heat">Температуры</option><option value="user">Свои регистры</option><option value="errors">С ошибками</option></select><button id="add">+ Регистр</button></div>
+<div class="scroll"><table><thead><tr><th>Адрес</th><th>Сигнал</th><th>Тип</th><th>Шаг / значение</th><th></th></tr></thead><tbody id="body"></tbody></table>
+<p id="empty" hidden>Нет подходящих регистров</p></div>
+<div class="row footer"><p id="count"></p><a href="/map.csv" download>Действующая карта CSV ↓</a></div>
+</article>
+<aside>
+<h2>Настройка адресов</h2>
+<p>Можно пронумеровать группу подряд с указанного адреса. Фильтр поиска на нумерацию не влияет.</p>
+<select id="block" aria-label="Блок для нумерации"><option value="base">Все 48 сигналов</option><option value="masks">3 маски аварий</option><option value="volt">16 напряжений</option><option value="heat">16 температур</option></select>
+<div class="row"><input type="number" id="base" aria-label="Начальный адрес" min="0" max="65535" value="0"><button id="set">Назначить</button></div>
+<hr>
+<p id="msg" role="status">Загрузка карты…</p>
+<button id="apply" class="primary" disabled>Применить к стенду</button>
+<p>Применение меняет карту до перезапуска. Скачай JSON, чтобы сохранить ее. CSV содержит адреса действующей карты.</p>
+<button id="reload">Загрузить действующую</button>
+<button id="reset">Вернуть стандартную</button>
+</aside>
+</div></main>
+<script>
+const $=id=>document.getElementById(id)
+let signals=[],revision=null,rows=[],initial='',saving=false
+const labels=['Время работы','Напряжение сборки','Ток','Мин. напряжение','Макс. напряжение','Разброс','Макс. температура','Аварийная ячейка','Перенапряжение','Низкое напряжение','Перегрев','Шаг','Запуск','Состояние','Ячейка минимума','Ячейка максимума']
+function group(i){return i>=48?'user':i>=32?'heat':i>=16?'volt':i>=8&&i<=10?'masks':'main'}
+function message(str,cls=''){ $('msg').textContent=str;$('msg').className=cls }
+function profile(){
+ const addresses={},constants=[]
+ for(const {item,custom} of rows){
+  if(custom)constants.push({...item})
+  else addresses[item.name]=item.address
+ }
+ return {version:1,addresses,constants}
+}
+function dirty(){return initial!==''&&JSON.stringify(profile())!==initial}
+function filter(){
+ let n=0
+ const q=$('search').value.toLowerCase().trim(),g=$('group').value
+ rows.forEach(({tr,item},i)=>{
+  const match=g==='all'||group(i)===g||(g==='errors'&&tr.classList.contains('invalid'))
+  tr.hidden=!tr.contains(document.activeElement)&&!(match&&[item.name,item.address,tr.textContent].join(' ').toLowerCase().includes(q))
+  if(!tr.hidden)n++
+ })
+ $('count').textContent='Показано '+n+' из '+rows.length+' · Своих '+(rows.length-48)+' / 128'
+ $('empty').hidden=!!n
+}
+function validate(){
+ const addresses=new Map(),names=new Map(),errors=[]
+ for(const r of rows){
+  r.tr.classList.remove('invalid')
+  for(const el of r.tr.querySelectorAll('input'))el.removeAttribute('aria-invalid')
+ }
+ function error(r,k,text){
+  r.tr.classList.add('invalid')
+  r[k]?.setAttribute('aria-invalid','true')
+  errors.push(text)
+ }
+ function unique(seen,key,r,k,msg){
+  if(!seen.has(key))seen.set(key,r)
+  else {error(seen.get(key),k,msg);error(r,k,msg)}
+ }
+ for(const r of rows){
+  const {name,address,type,value}=r.item
+  if(!Number.isInteger(address)||address<0||address>65535)error(r,'address','Адрес должен быть целым числом от 0 до 65535.')
+  else unique(addresses,address,r,'address','Адрес '+address+' занят дважды. Выбери «С ошибками».')
+  if(!/^[A-Za-z_][A-Za-z_0-9]{0,47}$/.test(name))error(r,'name','Используй до 48 латинских букв, цифр и знаков _. Начни с буквы или _.')
+  else unique(names,name.toLowerCase(),r,'name','Имя '+name+' уже занято.')
+  if(r.custom){
+   const [lo,hi]=type==='int16'?[-32768,32767]:[0,65535]
+   if(!Number.isInteger(value)||value<lo||value>hi)error(r,'value',name+' · Допустимо от '+lo+' до '+hi+'.')
+  }
+ }
+ if(errors.length)message(errors[0],'bad')
+ else if(dirty())message('Черновик проверен. Изменения еще не применены.','info')
+ else message('Действующая карта · '+rows.length+' рег.')
+ $('apply').disabled=!!errors.length||!dirty()||saving
+ $('export').disabled=!!errors.length||saving
+ $('add').disabled=rows.length>=176
+ filter()
+ return !errors.length
+}
+function field(r,key,type){
+ const input=document.createElement('input')
+ input.type=type;input.value=r.item[key]??''
+ input.setAttribute('aria-label',key+' '+r.item.name)
+ if(key==='address'){input.min=0;input.max=65535}
+ if(key==='name')input.maxLength=48
+ input.oninput=()=>{
+  r.item[key]=type==='number'?(input.value===''?null:Number(input.value)):input.value
+  validate()
+ }
+ r[key]=input
+ return input
+}
+function addRow(item,i){
+ const tr=$('body').insertRow(),custom=i>=48,r={tr,item,custom}
+ rows.push(r)
+ tr.insertCell().append(field(r,'address','number'))
+ const name=tr.insertCell(),kind=tr.insertCell(),value=tr.insertCell(),action=tr.insertCell()
+ if(!custom){
+  const code=document.createElement('code'),small=document.createElement('small')
+  code.textContent=item.name
+  small.textContent=labels[i]||((i<32?'Напряжение ':'Температура ')+((i-16)%16+1))
+  name.append(code,small)
+  kind.textContent=item.type
+  const unit=signals[i][3]
+  value.textContent=['bits','index','enum','id'].includes(unit)?unit:signals[i][4]+' '+unit
+ }else{
+  name.append(field(r,'name','text'))
+  const select=document.createElement('select')
+  select.setAttribute('aria-label','Тип регистра')
+  for(const t of ['uint16','int16'])select.add(new Option(t,t))
+  select.value=item.type;select.onchange=()=>{item.type=select.value;validate()}
+  kind.append(select);value.append(field(r,'value','number'))
+  const del=document.createElement('button');del.textContent='Удалить'
+  del.onclick=()=>{tr.remove();rows.splice(rows.indexOf(r),1);validate()}
+  action.append(del)
+ }
+}
+function draw(p){
+ if(p?.version!==1||!Array.isArray(p.constants)||p.constants.length>128||
+   !p.addresses||Object.keys(p.addresses).length!==48||Object.keys(p).length!==3||
+   !signals.every(([,k])=>Number.isInteger(p.addresses[k]))||
+   !p.constants.every(c=>c&&Object.keys(c).length===4&&typeof c.name==='string'&&
+    Number.isInteger(c.address)&&Number.isInteger(c.value)&&['int16','uint16'].includes(c.type)))
+  throw Error('Файл не соответствует формату 16S Lab v1.')
+ rows=[];$('body').replaceChildren()
+ signals.forEach(([,name,type],i)=>addRow({name,type,address:p.addresses[name]},i))
+ p.constants.forEach(c=>addRow({...c},rows.length))
+ $('search').value='';$('group').value='all'
+ validate()
+}
+function canReplace(){return !dirty()||confirm('Заменить текущий черновик?')}
+async function load(){
+ if(!canReplace())return
+ try{
+  const res=await fetch('/map')
+  if(!res.ok)throw Error()
+  const data=await res.json()
+  signals=data.signals;revision=data.revision;initial=JSON.stringify(data.profile)
+  draw(data.profile)
+ }catch{message('Не удалось получить карту. Проверь подключение к стенду.','bad')}
+}
+$('reload').onclick=load
+$('reset').onclick=()=>{
+ if(canReplace())draw({version:1,addresses:Object.fromEntries(signals.map(([,name],i)=>[name,i])),constants:[]})
+}
+$('group').onchange=$('search').oninput=filter
+$('block').onchange=()=>{$('base').value=rows.find((r,i)=>$('block').value==='base'||group(i)===$('block').value).item.address}
+$('set').onclick=()=>{
+ const g=$('block').value,base=$('base').valueAsNumber
+ const block=rows.filter((r,i)=>!r.custom&&(g==='base'||group(i)===g))
+ if(!Number.isInteger(base)||base<0||base+block.length>65536)return message('Диапазон выходит за пределы 0–65535.','bad')
+ block.forEach((r,i)=>{r.item.address=base+i;r.address.value=base+i})
+ $('group').value=g==='base'?'all':g;$('search').value='';validate()
+}
+$('add').onclick=()=>{
+ let n=1,address=0
+ const used=new Set(rows.map(r=>r.item.address))
+ while(used.has(address))address++
+ while(rows.some(r=>r.item.name.toLowerCase()==='tag_'+n))n++
+ addRow({name:'tag_'+n,address,type:'uint16',value:0},rows.length)
+ $('search').value='';$('group').value='user';validate();rows.at(-1).name.select()
+}
+$('import').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+ const file=e.target.files[0];e.target.value=''
+ if(!file||!canReplace())return
+ try{
+  if(file.size>65536)throw Error('Максимальный размер файла — 64 КиБ.')
+  draw(JSON.parse(await file.text()))
+ }catch(err){message(err instanceof SyntaxError?'Ошибка синтаксиса JSON.':err.message,'bad')}
+}
+$('export').onclick=()=>{
+ if(!validate())return
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(profile(),null,2)],{type:'application/json'}))
+ a.download='16s-map.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('apply').onclick=async()=>{
+ if(!validate()||saving)return
+ const draft=profile()
+ saving=true;$('apply').disabled=true
+ document.querySelector('main').inert=true
+ try{
+  const res=await fetch('/map',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,profile:draft})})
+  const result=await res.json()
+  if(!res.ok)throw Error(result.error||'Изменения отклонены.')
+  revision++;initial=JSON.stringify(draft)
+  message('Карта применена. Можно вернуться к стенду.')
+ }catch(err){message(err.message,'bad')}
+ finally{saving=false;document.querySelector('main').inert=false;$('apply').disabled=!dirty()}
+}
+window.onbeforeunload=e=>{if(dirty()){e.preventDefault();e.returnValue=''}}
+load()
+</script></html>
